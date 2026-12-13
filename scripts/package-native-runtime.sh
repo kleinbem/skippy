@@ -962,7 +962,9 @@ distribution terms are included at `licenses/NVIDIA-CUDA-LICENSE.txt`.
 EOF
 fi
 
-if compgen -G "$stage_dir/licenses/AMD-HIP-SDK-*" >/dev/null; then
+# A glob, not compgen: bash builds without programmable completion lack compgen.
+amd_licenses=("$stage_dir"/licenses/AMD-HIP-SDK-*)
+if [[ -e "${amd_licenses[0]}" ]]; then
     cat >> "$stage_dir/README.md" <<'EOF'
 
 Redistributed AMD HIP SDK libraries and kernels remain byte-for-byte

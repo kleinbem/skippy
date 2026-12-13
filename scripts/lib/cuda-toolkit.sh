@@ -235,13 +235,15 @@ cuda_toolkit_root_for_compiler() {
   local compiler="$1"
   local resolved=""
   local root=""
+  local target_headers=()
 
   [[ -n "$compiler" ]] || return 1
   resolved="$(cuda_canonical_path "$compiler")"
   root="$(cd "$(dirname "$resolved")/.." 2>/dev/null && pwd -P)" || return 1
 
-  if [[ -f "$root/include/cuda_runtime.h" ]] ||
-     compgen -G "$root/targets/*/include/cuda_runtime.h" >/dev/null; then
+  # A glob, not compgen: bash builds without programmable completion lack compgen.
+  target_headers=("$root"/targets/*/include/cuda_runtime.h)
+  if [[ -f "$root/include/cuda_runtime.h" ]] || [[ -f "${target_headers[0]}" ]]; then
     printf '%s\n' "$root"
     return 0
   fi

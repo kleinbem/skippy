@@ -67,6 +67,9 @@ runs:
         image_id="$(cat /etc/skippy-ci-image-id)"
         test -n "$image_id"
         echo "SKIPPY_TOOLCHAIN_CACHE_KEY=$image_id" >> "$GITHUB_ENV"
+        if [[ -f /opt/onnxruntime/lib/libonnxruntime.a ]]; then
+          echo "ORT_LIB_LOCATION=/opt/onnxruntime/lib" >> "$GITHUB_ENV"
+        fi
     - uses: ./.github/actions/source
       with:
         artifact: ${{ inputs.candidate-artifact }}

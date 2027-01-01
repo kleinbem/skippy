@@ -383,12 +383,14 @@ produced by the protected-main llama upgrade workflow.
 
 `targets.json` defines five hosts and sixteen active runtimes. After the
 automation checks and Quality canary, each CPU job builds and verifies its
-runtime and the shared CLI for that platform. Linux x64 builds its shared CLI
-on Ubuntu 24.04 for compatibility with the compiler images. Each backend
+runtime and the shared CLI for that platform. Linux x64 and ARM64 build their
+shared CLI and runtimes inside digest-pinned Ubuntu 22.04 compiler images
+(`glibc 2.35`, `libstdc++` `GLIBCXX_3.4.30`). Each backend
 job waits for its matching CPU job. Linux x64 CUDA 12 and 13 and Linux ARM64
-CUDA 12 run on Ubuntu in the corresponding compiler images and check the
-packaged CLI and runtime artifact without a device. Linux ARM64 CUDA 13 and
-macOS Metal run device smoke on ephemeral JY runners. Full CI also builds and
+CUDA 12 and 13 run on hosted runners in the corresponding Ubuntu 22.04 compiler
+images and check the packaged CLI and runtime artifact without a device. Linux
+ARM64 CUDA 13 runs device smoke in a separate job on the ephemeral JY Spark
+pool; macOS Metal runs device smoke on ephemeral JY runners. Full CI also builds and
 smokes Linux x64 ROCm on the JY ROCm pool, reusing the CPU job's verified CLI.
 Tagged releases add device smoke for the other three CUDA packages using their exact
 archives. JY hardware jobs declare literal runner groups and labels. The routine
@@ -423,14 +425,14 @@ Both reuse the existing platform CLI producer. SDK version, header hash and
 shader compiler identity travel inside the source-bound runtime receipt. The short PR/main profile stays
 at eight runtimes. The full roster has sixteen.
 
-The Linux archive is built on hosted Ubuntu 24.04, then the same bytes run
+The Linux archive is built inside the digest-pinned Ubuntu 22.04 runtime image, then the same bytes run
 on the existing x64 CUDA 13 NVIDIA pool and the x64 ROCm AMD pool. Both literal-pool device
 jobs must succeed in the full CI gate. NVIDIA smoke runs directly inside the
 pool's existing digest-pinned GPU runner image as its unprivileged runner account;
 that image has graphics-capable driver injection and no nested Docker socket.
 Its ephemeral setup installs `libegl1`, which NVIDIA loads even for headless
 Vulkan initialization.
-AMD smoke uses the digest-pinned Ubuntu 24.04 CUDA compiler container with
+AMD smoke uses the digest-pinned Ubuntu 22.04 CUDA compiler container with
 `/dev/dri`, installing the Vulkan loader, inspection tools and Mesa's RADV driver.
 Neither job rebuilds the product or replaces host drivers. Hardware ICD selection
 excludes software rasterizers. AMD restores native workspace ownership through the
@@ -665,8 +667,9 @@ The `CI images` workflow builds
 `libstdc++` `GLIBCXX_3.4.30`) from digest-pinned Ubuntu 22.04 and vendor
 development images. `skippy-ci-runtime` provides the non-GPU packaging baseline
 for Linux CPU and Vulkan runtime builds on x86_64 and ARM64 (`ubuntu2204` and
-`ubuntu2204-arm64` during cutover, leaving `latest` / `latest-arm64` on Ubuntu
-24.04 until `ci.yml` switches all Linux packaging jobs together). CUDA 12.9.2
+`ubuntu2204-arm64`). All Linux host and runtime packaging jobs in `ci.yml`
+resolve these `ubuntu2204` / `ubuntu2204-arm64` digests so shipped artifacts
+stay within `scripts/linux-glibc-floor.txt` (`2.35`). CUDA 12.9.2
 and 13.1.2 use separate images, matching
 `targets.json`, so
 each hosted runner only needs space for one toolkit. Both CUDA toolkits build

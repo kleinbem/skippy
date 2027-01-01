@@ -24,8 +24,8 @@ function results({ automation = true, code = true, packages = false, native = fa
   if (selected) required.push('plan');
   if (code) required.push('quality');
   if (code || full) required.push('engine_products');
-  if (full) required.push('native_contracts', 'smoke_linux_x86_64_vulkan_nvidia', 'smoke_linux_x86_64_vulkan_amd', ...packageJobs, ...windowsSmokes);
-  else if (packages) required.push(...prPackages);
+  if (full) required.push('native_contracts', 'smoke_linux_x86_64_vulkan_nvidia', 'smoke_linux_x86_64_vulkan_amd', 'smoke_linux_aarch64_cuda13', ...packageJobs, ...windowsSmokes);
+  else if (packages) required.push('smoke_linux_aarch64_cuda13', ...prPackages);
   if (native) required.push('native_contracts', ...nativePackages);
   if (release) required.push(...releaseSmokes);
   const needs = Object.fromEntries(declared.map(job => [job, { result: required.includes(job) ? 'success' : 'skipped' }]));
@@ -59,7 +59,7 @@ test('all sixteen runtime packages match the planned matrix and depend on the ca
     assert.ok(body.includes('ref: ${{ env.SKIPPY_CI_SOURCE_REF }}\n'), job);
     if (row.backend !== 'cpu') assert.ok(body.includes(`package_${row.host.replaceAll('-', '_')}_cpu`));
     assert.equal(body.includes("needs.changes.outputs.packages == 'true'"), prPackages.includes(job));
-    const needsSeparateSmoke = releaseSmokes.includes(job.replace('package_', 'release_smoke_'));
+    const needsSeparateSmoke = releaseSmokes.includes(job.replace('package_', 'release_smoke_')) || row.id === 'linux-aarch64-cuda13';
     assert.equal(body.includes('smoke: artifact'), row.host === 'windows-x86_64' || needsSeparateSmoke || row.id === 'linux-x86_64-vulkan');
     assert.equal(body.includes("smoke: 'none'"), row.validation === 'package');
     if (row.validation === 'artifact' || row.validation === 'package') assert.ok(body.includes(row.runner[0]));
@@ -271,12 +271,17 @@ test('package smoke waits for automation and every applicable source check', () 
 
 test('ARM64 owns routine CUDA device smoke and x64 retains exact release device smoke', () => {
   const arm = workflow.split('\n  package_linux_aarch64_cuda13:\n')[1].split(/\n  \w+:\n/)[0];
+  const armSmoke = workflow.split('\n  smoke_linux_aarch64_cuda13:\n')[1].split(/\n  \w+:\n/)[0];
   const row = rows.find(row => row.id === 'linux-aarch64-cuda13');
-  assert.ok(arm.includes(`group: ${row.runner_group}`));
-  assert.ok(arm.includes(`labels: ${JSON.stringify(row.runner).replaceAll(',', ', ')}`));
+  assert.match(arm, /skippy-ci-cuda13@\$\{\{ needs.plan.outputs.cuda13_arm_digest \}\}/);
   assert.match(arm, /host-id: linux-aarch64\n/);
   assert.match(arm, /build-cli:.*profile == 'pr'/);
-  assert.doesNotMatch(arm, /smoke: artifact/);
+  assert.match(arm, /smoke: artifact\n/);
+  assert.ok(armSmoke.includes(`group: ${row.runner_group}`));
+  assert.ok(armSmoke.includes(`labels: ${JSON.stringify(row.runner).replaceAll(',', ', ')}`));
+  assert.match(armSmoke, /needs: \[plan, package_linux_aarch64_cuda13\]/);
+  assert.match(armSmoke, /runtime_id: linux-aarch64-cuda13\n/);
+  assert.match(armSmoke, /download-package: 'true'/);
   const x64 = workflow.split('\n  package_linux_x86_64_cuda13:\n')[1].split(/\n  \w+:\n/)[0];
   assert.match(x64, /skippy-ci-cuda13@/);
   assert.match(x64, /smoke: artifact\n/);
@@ -515,7 +520,8 @@ test('host CPU and Windows backend packages install Just on their own runners', 
   for (const row of rows) {
     const job = `package_${row.id.replaceAll('-', '_')}`;
     const body = workflow.split(`\n  ${job}:\n`)[1].split(/\n  \w+:\n/)[0];
-    assert.equal(body.includes("setup-host: 'true'"), row.backend === 'cpu' || row.backend === 'vulkan' || row.host === 'windows-x86_64', job);
+    const isLinux = row.host.startsWith('linux-');
+    assert.equal(body.includes("setup-host: 'true'"), (!isLinux && (row.backend === 'cpu' || row.backend === 'vulkan')) || row.host === 'windows-x86_64', job);
   }
   const action = readFileSync(join(__dirname, '../actions/ci-package/action.yml'), 'utf8');
   assert.match(action, /uses: \.\/\.github\/actions\/setup\n      if: inputs.setup-host == 'true'/);
@@ -577,10 +583,14 @@ test('container consumers pin images and Cargo snapshots to the selected digest'
   assert.match(native, /skippy-ci-cpu@\$\{\{ needs.plan.outputs.cpu_digest \}\}/);
   assert.match(native, /scope: native-contracts-\$\{\{ needs.plan.outputs.cpu_digest \}\}/);
   const packages = [
-    ['linux_x86_64_cuda12', 'cuda12', 'cuda12:latest'],
-    ['linux_x86_64_cuda13', 'cuda13', 'cuda13:latest'],
-    ['linux_aarch64_cuda12', 'cuda12_arm', 'cuda12:latest-arm64'],
-    ['linux_x86_64_rocm', 'rocm', 'rocm:latest'],
+    ['linux_x86_64_cpu', 'runtime', 'runtime:ubuntu2204'],
+    ['linux_aarch64_cpu', 'runtime_arm', 'runtime:ubuntu2204-arm64'],
+    ['linux_x86_64_vulkan', 'runtime', 'runtime:ubuntu2204'],
+    ['linux_x86_64_cuda12', 'cuda12', 'cuda12:ubuntu2204'],
+    ['linux_x86_64_cuda13', 'cuda13', 'cuda13:ubuntu2204'],
+    ['linux_aarch64_cuda12', 'cuda12_arm', 'cuda12:ubuntu2204-arm64'],
+    ['linux_aarch64_cuda13', 'cuda13_arm', 'cuda13:ubuntu2204-arm64'],
+    ['linux_x86_64_rocm', 'rocm', 'rocm:ubuntu2204'],
   ];
   for (const [runtime, digest, tag] of packages) {
     const body = workflow.split(`\n  package_${runtime}:\n`)[1].split(/\n  \w+:\n/)[0];
@@ -740,7 +750,7 @@ test('main can reuse only a receipt for the exact release dispatch and candidate
 
 test('every candidate checkout opts in to fork code only for the approved-fork controller (real #222 context)', () => {
   const refs = workflow.match(/^ +ref: \$\{\{ env\.SKIPPY_CI_SOURCE_REF \}\}\n.*$/gm);
-  assert.equal(refs.length, 28);
+  assert.equal(refs.length, 29);
   for (const ref of refs) assert.match(ref, /\n +allow-unsafe-pr-checkout: \$\{\{ inputs\.approved_fork_pr != '' \}\}$/);
   assert.equal(workflow.match(/allow-unsafe-pr-checkout:/g).length, refs.length);
 });

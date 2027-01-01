@@ -84,7 +84,7 @@ def contained_file(root, name):
     return path
 
 
-def verify_directory(root, resolve_rocm):
+def verify_directory(root, resolve_rocm, max_glibc=None):
     root = root.resolve(strict=True)
     manifest = read_json(root / "manifest.json")
     runtime, build = manifest["runtime"], manifest["build"]
@@ -129,6 +129,8 @@ def verify_directory(root, resolve_rocm):
         image = inspect(contained_file(root, name))
         if image.arch != platform["arch"] or (platform["os"] == "windows" and image.kind != "pe"):
             raise ValueError(f"runtime architecture mismatch: {name}")
+        if image.kind == "elf" and max_glibc:
+            check_glibc(contained_file(root, name), max_glibc)
         external_rocm = False
         for imported in image.imports:
             if host_owned(imported, image.kind):
@@ -150,14 +152,14 @@ def verify_directory(root, resolve_rocm):
 
 def verify_runtime(args):
     if args.input.is_dir():
-        verify_directory(args.input, args.resolve_rocm)
+        verify_directory(args.input, args.resolve_rocm, args.max_glibc)
         return
     with tempfile.TemporaryDirectory() as tmp:
         extract_archive(args.input, Path(tmp), allow_symlinks=False)
         roots = list(Path(tmp).iterdir())
         if len(roots) != 1 or not roots[0].is_dir():
             raise ValueError("runtime archive must contain one root directory")
-        verify_directory(roots[0], args.resolve_rocm)
+        verify_directory(roots[0], args.resolve_rocm, args.max_glibc)
 
 
 def dependency_command(args):
@@ -184,6 +186,7 @@ def main():
     runtime = actions.add_parser("verify-runtime-package")
     runtime.add_argument("--portable", action="store_true")
     runtime.add_argument("--resolve-rocm", action="store_true", help="check host ROCm library resolution on Linux")
+    runtime.add_argument("--max-glibc")
     runtime.add_argument("input", type=Path)
     runtime.set_defaults(run=verify_runtime)
     for name in ("linux-runtime-deps", "windows-runtime-deps"):

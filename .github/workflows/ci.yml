@@ -339,9 +339,12 @@ jobs:
     outputs:
       profile: ${{ steps.plan.outputs.profile }}
       cpu_digest: ${{ steps.images.outputs.cpu }}
+      runtime_digest: ${{ steps.images.outputs.runtime }}
+      runtime_arm_digest: ${{ steps.images.outputs.runtime_arm }}
       cuda12_digest: ${{ steps.images.outputs.cuda12 }}
       cuda12_arm_digest: ${{ steps.images.outputs.cuda12_arm }}
       cuda13_digest: ${{ steps.images.outputs.cuda13 }}
+      cuda13_arm_digest: ${{ steps.images.outputs.cuda13_arm }}
       rocm_digest: ${{ steps.images.outputs.rocm }}
       runtimes: ${{ steps.plan.outputs.runtimes }}
       registry-owner: ${{ steps.registry.outputs.owner }}
@@ -378,7 +381,7 @@ jobs:
       - id: plan
         run: just ci-plan
       - name: Authenticate compiler image lookup
-        if: needs.changes.outputs.code == 'true' || steps.plan.outputs.profile == 'full'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.packages == 'true' || steps.plan.outputs.profile == 'full'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -386,10 +389,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Resolve compiler image digests
         id: images
-        if: needs.changes.outputs.code == 'true' || steps.plan.outputs.profile == 'full'
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.packages == 'true' || steps.plan.outputs.profile == 'full'
         shell: bash
         env:
           REGISTRY_OWNER: ${{ steps.registry.outputs.owner }}
+          CODE: ${{ needs.changes.outputs.code }}
+          PACKAGES: ${{ needs.changes.outputs.packages }}
           PROFILE: ${{ steps.plan.outputs.profile }}
         run: |
           set -euo pipefail
@@ -400,12 +405,19 @@ jobs:
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             echo "$1=$digest" >> "$GITHUB_OUTPUT"
           }
-          resolve cpu cpu:latest
+          if [[ "$CODE" == true || "$PROFILE" == full ]]; then
+            resolve cpu cpu:latest
+          fi
+          if [[ "$PACKAGES" == true || "$PROFILE" == full ]]; then
+            resolve cuda13_arm cuda13:ubuntu2204-arm64
+          fi
           if [[ "$PROFILE" == full ]]; then
-            resolve cuda12 cuda12:latest
-            resolve cuda12_arm cuda12:latest-arm64
-            resolve cuda13 cuda13:latest
-            resolve rocm rocm:latest
+            resolve runtime runtime:ubuntu2204
+            resolve runtime_arm runtime:ubuntu2204-arm64
+            resolve cuda12 cuda12:ubuntu2204
+            resolve cuda12_arm cuda12:ubuntu2204-arm64
+            resolve cuda13 cuda13:ubuntu2204
+            resolve rocm rocm:ubuntu2204
           fi
   quality:
     name: Quality canary
@@ -766,8 +778,16 @@ jobs:
     name: Build, package, and smoke · Linux x64 CPU
     needs: [plan, quality]
     if: needs.plan.outputs.profile == 'full'
-    # The shared CLI must also run in the Ubuntu 24.04 CUDA toolchain images.
+    # Build the shared Linux x64 CLI and CPU runtime on the Ubuntu 22.04 baseline.
     runs-on: ${{ vars.SKIPPY_DEPOT_RUNNERS_ENABLED == 'true' && 'depot-ubuntu-24.04-4' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/${{ needs.plan.outputs.registry-owner }}/skippy-ci-runtime@${{ needs.plan.outputs.runtime_digest }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 240
     env:
       SKIPPY_CI_PROFILE: ${{ needs.plan.outputs.profile }}
@@ -800,7 +820,8 @@ jobs:
           runtime-id: linux-x86_64-cpu
           host-id: linux-x86_64
           build-cli: 'true'
-          setup-host: 'true'
+          containerized: 'true'
+          compiler-image-digest: ${{ needs.plan.outputs.runtime_digest }}
           old-cpu-smoke: 'true'
           candidate-artifact: ${{ inputs.candidate_artifact }}
           candidate-sha: ${{ inputs.candidate_sha }}
@@ -942,6 +963,14 @@ jobs:
     needs: [plan, quality]
     if: needs.plan.outputs.profile == 'full'
     runs-on: ${{ vars.SKIPPY_DEPOT_RUNNERS_ENABLED == 'true' && 'depot-ubuntu-24.04-arm-4' || 'ubuntu-24.04-arm' }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/${{ needs.plan.outputs.registry-owner }}/skippy-ci-runtime@${{ needs.plan.outputs.runtime_arm_digest }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 240
     env:
       SKIPPY_CI_PROFILE: ${{ needs.plan.outputs.profile }}
@@ -956,7 +985,8 @@ jobs:
           runtime-id: linux-aarch64-cpu
           host-id: linux-aarch64
           build-cli: 'true'
-          setup-host: 'true'
+          containerized: 'true'
+          compiler-image-digest: ${{ needs.plan.outputs.runtime_arm_digest }}
           candidate-artifact: ${{ inputs.candidate_artifact }}
           candidate-sha: ${{ inputs.candidate_sha }}
   package_linux_aarch64_cuda12:
@@ -1019,9 +1049,15 @@ jobs:
       (needs.changes.outputs.code == 'false' && needs.quality.result == 'skipped')) &&
       ((needs.plan.outputs.profile == 'full' && needs.package_linux_aarch64_cpu.result == 'success') ||
       (needs.plan.outputs.profile == 'pr' && needs.changes.outputs.packages == 'true')) }}
-    runs-on:
-      group: jy-rnr_8gvzbe9b9d79y0k
-      labels: ["self-hosted", "skippy-ephemeral", "Linux", "ARM64", "runtime-image", "cuda13"]
+    runs-on: ${{ vars.SKIPPY_DEPOT_RUNNERS_ENABLED == 'true' && 'depot-ubuntu-24.04-arm-4' || 'ubuntu-24.04-arm' }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/${{ needs.plan.outputs.registry-owner }}/skippy-ci-cuda13@${{ needs.plan.outputs.cuda13_arm_digest }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 240
     env:
       SKIPPY_CI_PROFILE: ${{ needs.plan.outputs.profile }}
@@ -1036,8 +1072,31 @@ jobs:
           runtime-id: linux-aarch64-cuda13
           host-id: linux-aarch64
           build-cli: ${{ needs.plan.outputs.profile == 'pr' }}
+          smoke: artifact
+          containerized: 'true'
+          compiler-image-digest: ${{ needs.plan.outputs.cuda13_arm_digest }}
           candidate-artifact: ${{ inputs.candidate_artifact }}
           candidate-sha: ${{ inputs.candidate_sha }}
+  smoke_linux_aarch64_cuda13:
+    name: GPU smoke · Linux ARM64 CUDA 13
+    needs: [plan, package_linux_aarch64_cuda13]
+    if: needs.package_linux_aarch64_cuda13.result == 'success'
+    runs-on:
+      group: jy-rnr_8gvzbe9b9d79y0k
+      labels: ["self-hosted", "skippy-ephemeral", "Linux", "ARM64", "runtime-image", "cuda13"]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SKIPPY_CI_SOURCE_REF }}
+          allow-unsafe-pr-checkout: ${{ inputs.approved_fork_pr != '' }}
+          persist-credentials: false
+      - uses: ./.github/actions/ci-smoke
+        with:
+          runtime_id: linux-aarch64-cuda13
+          download-package: 'true'
+          candidate_artifact: ${{ inputs.candidate_artifact }}
+          candidate_sha: ${{ inputs.candidate_sha }}
   release_smoke_linux_x86_64_cuda13:
     name: Release GPU smoke · Linux x64 CUDA 13
     needs: [package_linux_x86_64_cuda13]
@@ -1178,8 +1237,16 @@ jobs:
     name: Build and verify archive · Linux x64 Vulkan
     needs: [plan, quality, package_linux_x86_64_cpu]
     if: needs.plan.outputs.profile == 'full'
-    # The shared CLI must also run in the Ubuntu 24.04 CUDA toolchain images.
+    # Build the Linux x64 Vulkan runtime on the Ubuntu 22.04 baseline.
     runs-on: ${{ vars.SKIPPY_DEPOT_RUNNERS_ENABLED == 'true' && 'depot-ubuntu-24.04-4' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/${{ needs.plan.outputs.registry-owner }}/skippy-ci-runtime@${{ needs.plan.outputs.runtime_digest }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 240
     env:
       SKIPPY_CI_PROFILE: ${{ needs.plan.outputs.profile }}
@@ -1195,7 +1262,8 @@ jobs:
           host-id: linux-x86_64
           smoke: artifact
           vulkan-version: '1.4.328.1'
-          setup-host: 'true'
+          containerized: 'true'
+          compiler-image-digest: ${{ needs.plan.outputs.runtime_digest }}
           candidate-artifact: ${{ inputs.candidate_artifact }}
           candidate-sha: ${{ inputs.candidate_sha }}
   package_windows_x86_64_vulkan:
@@ -1278,7 +1346,7 @@ jobs:
       contents: read
       packages: read
     container:
-      # Use the established Ubuntu 24.04 image so the shared CLI keeps its ABI baseline.
+      # Use the established Ubuntu 22.04 image so the shared CLI keeps its ABI baseline.
       image: ghcr.io/${{ needs.plan.outputs.registry-owner }}/skippy-ci-cuda13@${{ needs.plan.outputs.cuda13_digest }}
       credentials:
         username: ${{ github.actor }}
@@ -1374,6 +1442,7 @@ jobs:
       package_windows_aarch64_cpu, package_windows_x86_64_cpu, package_windows_x86_64_cuda12,
       package_windows_x86_64_cuda13, package_windows_x86_64_rocm, package_windows_x86_64_vulkan,
       smoke_linux_x86_64_vulkan_nvidia, smoke_linux_x86_64_vulkan_amd,
+      smoke_linux_aarch64_cuda13,
       release_smoke_linux_x86_64_cuda12, release_smoke_linux_aarch64_cuda12, release_smoke_linux_x86_64_cuda13,
       smoke_windows_cuda, smoke_windows_rocm
     ]
@@ -1438,6 +1507,7 @@ jobs:
             requireResult('engine_products', !candidate && (full || code));
             requireResult('smoke_linux_x86_64_vulkan_nvidia', full);
             requireResult('smoke_linux_x86_64_vulkan_amd', full);
+            requireResult('smoke_linux_aarch64_cuda13', full || packages);
             for (const job of [...prPackages, ...nativePackages]) if (!packageJobs.includes(job)) throw new Error(`Missing package job ${job}`);
             for (const job of packageJobs) {
               requireResult(job, full || (packages && prPackages.includes(job)) || (native && nativePackages.includes(job)));

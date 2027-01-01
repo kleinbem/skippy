@@ -34,7 +34,7 @@ def build_host(host):
         shutil.copy(artifacts.binary(Path("target/release"), host["os"]), executable)
         command([
             sys.executable, "scripts/native-inspect.py", "verify-host-dependencies", str(executable),
-            "--bind-sha256", "--report", str(stage / "host-imports.json"),
+            "--bind-sha256", "--max-glibc", "declared", "--report", str(stage / "host-imports.json"),
         ])
         command([
             sys.executable, "scripts/native-inspect.py", "skippy-cli-input",
@@ -137,7 +137,10 @@ def build_runtime(host, runtime):
     if toolchain is not None:
         artifacts.write_json(directory / "vulkan-toolchain.json", toolchain)
     validate_native_identity(directory, host, runtime, arches)
-    command([sys.executable, "scripts/native-inspect.py", "verify-runtime-package", str(directory)])
+    command([
+        sys.executable, "scripts/native-inspect.py", "verify-runtime-package",
+        "--max-glibc", "declared", str(directory),
+    ])
     artifacts.receipt(directory, "runtime", host["target"], runtime["id"])
     output = Path("dist/runtimes") / runtime["id"]
     if output.exists():

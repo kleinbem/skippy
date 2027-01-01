@@ -14,6 +14,7 @@ import tomllib
 import unittest
 from contextlib import chdir
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from lib.release_version import bump, parse_tag
@@ -210,6 +211,59 @@ class WindowsRuntimeArtifactContract(unittest.TestCase):
             (root / "lib" / "unlisted.dll").write_bytes(self.pe_image(0xAA64))
             with self.assertRaisesRegex(ValueError, "unhashed runtime library"):
                 verify(root, False)
+
+    def test_linux_runtime_enforces_declared_glibc_floor_when_requested(self):
+        inspect_mod = release_script("native-inspect")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / "lib" / "libllama.so"
+            lib.parent.mkdir(parents=True, exist_ok=True)
+            data = b"\x7fELFdummy"
+            lib.write_bytes(data)
+            sha = hashlib.sha256(data).hexdigest()
+            manifest = {
+                "schema_version": 2,
+                "runtime": {
+                    "id": "skippy-native-runtime-linux-x86_64-cpu",
+                    "release_version": "0.80.0",
+                    "skippy_abi": "0.1.74",
+                    "platform": {"target": "x86_64-unknown-linux-gnu", "os": "linux", "arch": "x86_64"},
+                    "backend": {"kind": "cpu"},
+                    "libraries": ["lib/libllama.so"],
+                    "files": {"lib/libllama.so": sha},
+                    "tools": {},
+                },
+                "build": {
+                    "llama_upstream_sha": "a" * 40,
+                    "llama_patched_sha": "b" * 40,
+                    "llama_patch_digest": "c" * 64,
+                    "primary_library": "lib/libllama.so",
+                    "library_sha256": sha,
+                },
+            }
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            fake_image = SimpleNamespace(kind="elf", arch="x86_64", imports=["libc.so.6"])
+            with patch.object(inspect_mod, "inspect", return_value=fake_image):
+                with patch.object(
+                    inspect_mod,
+                    "command",
+                    return_value="Version needs section '.gnu.version_r'\n  Name: GLIBC_2.35\n",
+                ):
+                    inspect_mod.verify_directory(root, False, max_glibc="declared")
+                with patch.object(
+                    inspect_mod,
+                    "command",
+                    return_value="Version needs section '.gnu.version_r'\n  Name: GLIBC_2.38\n",
+                ):
+                    with self.assertRaisesRegex(ValueError, "GLIBC_2.38 exceeds 2.35"):
+                        inspect_mod.verify_directory(root, False, max_glibc="declared")
+                with patch.object(
+                    inspect_mod,
+                    "command",
+                    return_value="Version needs section '.gnu.version_r'\n  Name: GLIBC_ABI_DT_RELR\n",
+                ):
+                    with self.assertRaisesRegex(ValueError, "GLIBC_ABI_DT_RELR requires GLIBC 2.36"):
+                        inspect_mod.verify_directory(root, False, max_glibc="declared")
 
 
 class SmokeEvidenceContract(unittest.TestCase):

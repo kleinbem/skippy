@@ -1,0 +1,92 @@
+name: Nix
+
+# Advisory sandbox build and packaging check using Nix.
+# Only runs on pull requests that touch Nix files directly so ordinary PRs add
+# zero wait time; main pushes and nightly runs catch upstream regressions before
+# release. Not a `PR checks` producer.
+on:
+  pull_request:
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - ".github/workflows/nix.yml"
+  push:
+    branches: [main]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "llama_cpp/**"
+      - "skippy_api/**"
+      - "scripts/package-native-runtime.sh"
+      - ".github/workflows/nix.yml"
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nix:
+    name: Nix (${{ matrix.os }})
+    if: github.event_name != 'schedule' || github.repository == 'Mesh-LLM/skippy'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            accept-flake-config = false
+
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**', 'llama_cpp/**', 'Cargo.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 6G
+          gc-max-store-size-macos: 6G
+
+      - name: Evaluate flake and verify skippy + skippy-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            llama_rev="$(tr -d '[:space:]' < llama_cpp/upstream.txt)"
+            whisper_rev="$(tr -d '[:space:]' < llama_cpp/whisper-upstream.txt)"
+            args+=(
+              --override-input llama-cpp "github:ggml-org/llama.cpp/${llama_rev}"
+              --override-input whisper-cpp "github:ggml-org/whisper.cpp/${whisper_rev}"
+            )
+          fi
+          system="$(nix eval --impure --raw --expr 'builtins.currentSystem')"
+          nix flake check --no-build --all-systems ${args[@]+"${args[@]}"} --show-trace
+          mkdir -p "$RUNNER_TEMP/nix-gc-roots"
+          nix build ".#checks.${system}.serve" ${args[@]+"${args[@]}"} \
+            --out-link "$RUNNER_TEMP/nix-gc-roots/serve" -L
+          nix build ".#checks.${system}.model-tools" ${args[@]+"${args[@]}"} \
+            --out-link "$RUNNER_TEMP/nix-gc-roots/model-tools" -L
+          nix build \
+            ".#packages.${system}.skippy" \
+            ".#packages.${system}.skippy-tools" \
+            ".#packages.${system}.skippy-native-runtime" \
+            ${args[@]+"${args[@]}"} \
+            --out-link "$RUNNER_TEMP/nix-gc-roots/pkg"

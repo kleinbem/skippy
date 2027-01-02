@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "llama-cpp": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795903411,
+        "narHash": "sha256-hc4/BYzHJoWlbvrwUUKCQKZIP7dcDVtw0CPzEg/oloU=",
+        "owner": "ggml-org",
+        "repo": "llama.cpp",
+        "rev": "918fe468dbaae80bcdaf975c1b368023f2578ead",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ggml-org",
+        "repo": "llama.cpp",
+        "rev": "918fe468dbaae80bcdaf975c1b368023f2578ead",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798904560,
+        "narHash": "sha256-Ytef+BhiIrjRAOgl2K2DNzVTYnLYPTQg6aR3sOxkU4Y=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "c0f907c355f2492c7a6c1828f54b582a9a16f7d3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "llama-cpp": "llama-cpp",
+        "nixpkgs": "nixpkgs",
+        "whisper-cpp": "whisper-cpp"
+      }
+    },
+    "whisper-cpp": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795428713,
+        "narHash": "sha256-FAlGoCPE/Y9nB16GSNAYjAN6ddvgQMk6siiUFRzAx2I=",
+        "owner": "ggml-org",
+        "repo": "whisper.cpp",
+        "rev": "96ec4d9823e9d0211944172da35f9f29134af990",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ggml-org",
+        "repo": "whisper.cpp",
+        "rev": "96ec4d9823e9d0211944172da35f9f29134af990",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
